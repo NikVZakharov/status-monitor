@@ -186,19 +186,36 @@ export function validateState(state, product) {
     throw new Error("Invalid persisted component incident mapping");
   return state;
 }
+const unobserved = (id) => ({
+  id,
+  status: "unknown",
+  failures: 0,
+  successes: 0,
+  incidentId: null,
+});
 export function initialState(product) {
   const components = profileComponents(product);
   return {
     observedAt: null,
-    components: components.map(({ id }) => ({
-      id,
-      status: "unknown",
-      failures: 0,
-      successes: 0,
-      incidentId: null,
-    })),
+    components: components.map(({ id }) => unobserved(id)),
     activeIncidents: [],
     history: [],
+  };
+}
+/** A component added to the profile starts as unknown; known components and history stay as saved. */
+function adoptNewComponents(state, product) {
+  const components = profileComponents(product);
+  const saved = state?.components;
+  if (!Array.isArray(saved) || saved.length >= components.length) return state;
+  const known = new Map(saved.map((entry) => [entry?.id, entry]));
+  if (
+    known.size !== saved.length ||
+    saved.some((entry) => !components.some(({ id }) => id === entry?.id))
+  )
+    return state;
+  return {
+    ...state,
+    components: components.map(({ id }) => known.get(id) ?? unobserved(id)),
   };
 }
 export async function loadState(path, product) {
@@ -207,7 +224,7 @@ export async function loadState(path, product) {
     if (bytes.length > 256_000)
       throw new Error("Status state exceeds its bound");
     const state = JSON.parse(bytes);
-    return validateState(state, product);
+    return validateState(adoptNewComponents(state, product), product);
   } catch (error) {
     if (error.code === "ENOENT") return initialState(product);
     throw new Error("Cannot load valid persisted status state", {

@@ -23,6 +23,7 @@ import {
 import { createStatusServer } from "../src/server.mjs";
 import {
   initialState as initialStateCore,
+  loadState as loadStateCore,
   observe as observeCore,
   publicStatus as publicStatusCore,
   saveState as saveStateCore,
@@ -393,6 +394,41 @@ test("independent HTTP server exposes read-only JSON and static bundle with safe
     assert.equal(refused.status, 404);
     assert.equal(await refused.text(), "");
   }
+});
+
+test("a component added to the profile starts unknown and keeps saved incidents and history", async (t) => {
+  const h = await harness(t);
+  const statePath = join(h.config.stateDirectory, "observations.json");
+  let saved = initialState();
+  for (const [index, observation] of [healthy, failed, failed].entries())
+    saved = observe(saved, observation, initialTime + index * 1000);
+  await saveState(statePath, saved);
+  const extended = {
+    ...profile,
+    components: [{ id: "added", name: "Added" }, ...profile.components],
+  };
+  const state = await loadStateCore(statePath, extended);
+  assert.deepEqual(state.components[0], {
+    id: "added",
+    status: "unknown",
+    failures: 0,
+    successes: 0,
+    incidentId: null,
+  });
+  assert.deepEqual(state.components.slice(1), saved.components);
+  assert.deepEqual(state.activeIncidents, saved.activeIncidents);
+  assert.equal(state.activeIncidents.length, 3);
+  const removed = { ...extended, components: extended.components.slice(0, 2) };
+  removed.outageComponents = [removed.components[1].id];
+  await assert.rejects(loadStateCore(statePath, removed), /Cannot load valid/);
+  const renamed = {
+    ...extended,
+    outageComponents: ["added"],
+    components: extended.components.map((entry, index) =>
+      index ? { ...entry, id: `other-${index}` } : entry,
+    ),
+  };
+  await assert.rejects(loadStateCore(statePath, renamed), /Cannot load valid/);
 });
 
 test("malformed persisted state is rejected without resetting incidents or fabricating green", async (t) => {
